@@ -107,6 +107,240 @@ h1 span::after{clip-path:polygon(-10% 64%,110% 42%,110% 130%,-10% 130%);transfor
   <div id="cards" style="display:contents"></div>
 </section>
 <script>
+const API_URL = "https://script.google.com/macros/s/AKfycbwA4WtQ7bC0x9bLPxWiUjL4Lh7x5j8yxgyMWVnYKKJ9mDw6OUotNjpUVp2d7h29OxU7qw/exec";  // ← Apps Script 웹 앱 주소
+const QUESTIONS = [
+  "미움받기 두려워 숨겨야 했던 당신의 진짜 모습은?",
+  "아직도 나를 찌르는 말은?",
+  "되돌릴 수 있다면, 당장 도려내고 싶은 선택은?"
+];
+const EXAMPLES = [
+  "예: 사실은 거절하고 싶었지만, 늘 괜찮다고 웃었다.",
+  "예: “너는 원래 그것밖에 안 되잖아.”",
+  "예: 두려워서, 가고 싶던 길 앞에서 돌아선 일."
+];
+const $ = id => document.getElementById(id);
+let answers = ["","",""], current = 0, busy = false, idle;
+
+function show(id){
+  document.querySelectorAll("section[id]").forEach(s => { s.classList.toggle("on", s.id === id); s.scrollTop = 0; });
+}
+function reset(){
+  answers = ["","",""]; busy = false;
+  $("text").value = ""; $("status").textContent = "";
+  draw(); show("title");
+}
+function draw(){
+  $("list").textContent = "";
+  QUESTIONS.forEach((q, i) => {
+    const b = document.createElement("button");
+    b.textContent = q;
+    if (answers[i]) b.className = "done";
+    b.onclick = () => { current = i; $("q").textContent = q; $("text").value = answers[i]; $("text").placeholder = EXAMPLES[i]; $("status").textContent = ""; show("write"); };
+    $("list").appendChild(b);
+  });
+}
+
+$("title").onclick = () => { draw(); show("choose"); };
+$("keep").onclick = async () => {
+  if (busy) return;
+  const text = $("text").value.trim();
+  if (!text) { $("status").textContent = "답을 적은 뒤 각인해 주세요."; return; }
+  busy = true; $("status").textContent = "각인하는 중";
+  answers = ["","",""]; answers[current] = text;
+  try {
+    if (API_URL) {
+      const res = await (await fetch(API_URL, {method:"POST", body:JSON.stringify({answers})})).json();
+      if (!res.ok) throw new Error();
+    }
+  } catch (e) {
+    busy = false; $("status").textContent = "저장하지 못했어요. 다시 눌러주세요.";
+    return;
+  }
+  const cut = document.createElement("div");
+  cut.className = "slash"; document.body.appendChild(cut);
+  setTimeout(() => { $("write").style.opacity = 0; }, 400);
+  setTimeout(() => { show("end"); $("write").style.opacity = ""; }, 1300);
+  setTimeout(() => cut.remove(), 700);
+  setTimeout(dust, 7500);
+};
+
+// 문장이 유리 가루가 되어 흩날리며 사라집니다
+function dust(){
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) { reset(); return; }
+  const end = $("end"), line = $("end").querySelector(".last"), box = line.getBoundingClientRect(), st = getComputedStyle(line);
+  const w = innerWidth, h = innerHeight, size = parseFloat(st.fontSize);
+  const cv = document.createElement("canvas");
+  cv.id = "dust"; cv.width = w*2; cv.height = h*2; cv.style.width = w+"px"; cv.style.height = h+"px"; document.body.appendChild(cv);
+  const g = cv.getContext("2d", {willReadFrequently:true});
+  g.scale(2, 2);
+  g.font = st.fontWeight + " " + size + "px " + st.fontFamily;
+  g.textAlign = "center"; g.textBaseline = "middle"; g.fillStyle = "#fff";
+  ["모든 결정은 선택받지 못한", "세계들의 무덤이다."].forEach((t, i) =>
+    g.fillText(t, w/2, box.top + box.height/2 + (i - .5)*size*1.7));
+  const data = g.getImageData(0, 0, w*2, h*2).data, bits = [];
+  for (let y = 0; y < h*2; y += 2) for (let x = 0; x < w*2; x += 2) {
+    const a = data[(y*w*2 + x)*4 + 3];
+    if (a > 60) bits.push({x: x/2, y: y/2, a: a/255,
+      // 바람 맞는 왼쪽부터, 가장자리가 들쭉날쭉하게 풍화됨
+      wait: Math.max(0, (x/2 - box.left)/box.width*1500 + Math.sin(y*.09 + x*.02)*180 + Math.random()*350),
+      vx: 25 + Math.random()*90, vy: -28 + Math.random()*38, ph: Math.random()*6.3,
+      c: ["#f4eded","#d9c4bd","#b89a94"][Math.random()*3|0]});
+  }
+  line.style.visibility = "hidden";
+  // 가루가 흩어지는 동안 화면도 함께 어두워지고 제목이 비쳐 나옵니다
+  $("title").classList.add("on");
+  end.style.transition = "opacity 4s ease-in-out";
+  end.style.opacity = 0;
+  const start = performance.now();
+  (function frame(now){
+    const t = now - start;
+    g.clearRect(0, 0, w, h);
+    bits.forEach(p => {
+      const k = Math.max(0, t - p.wait)/1000;
+      const life = Math.max(0, 1 - k/2.1);
+      if (!life) return;
+      g.globalAlpha = p.a * life;
+      g.fillStyle = k ? p.c : "#f4eded";
+      const d = Math.min(1.2, .35 + life);  // 날아가며 점점 잘게
+      g.fillRect(p.x + p.vx*k*k + Math.sin(p.ph + k*4)*6*k,
+                 p.y + p.vy*k*k + Math.sin(p.ph*2 + k*3)*8*k, d, d);
+    });
+    if (t < 4000) requestAnimationFrame(frame);
+    else { cv.remove(); line.style.visibility = ""; reset(); end.style.transition = end.style.opacity = ""; }
+  })(start);
+}
+
+$("see").onclick = async () => {
+  const box = $("cards");
+  box.textContent = "불러오는 중";
+  show("archive");
+  try {
+    const rows = API_URL ? await (await fetch(API_URL)).json() : [];
+    box.textContent = rows.length ? "" : "아직 공개된 흉터가 없어요.";
+    rows.forEach(r => {
+      const card = document.createElement("article");
+      card.textContent = [r.date, ...r.answers.map((a, i) => a ? "\n" + QUESTIONS[i] + "\n" + a : "")].filter(Boolean).join("\n");
+      box.appendChild(card);
+    });
+  } catch (e) { box.textContent = "흉터를 불러오지 못했어요."; }
+};
+$("undo").onclick = () => { if (!busy) show("choose"); };
+$("back").onclick = () => show("choose");
+
+// 90초 동안 조작이 없으면 작성 중인 글을 지우고 처음으로
+function wake(){ clearTimeout(idle); idle = setTimeout(() => { if (!busy) reset(); }, 90000); }
+["pointerdown","input"].forEach(ev => addEventListener(ev, wake));
+</script>
+</body>
+</html>
+
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>결정의 흉터</title>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Serif+KR:wght@300;500&family=Song+Myung&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#070405;--ink:#f4eded;--sub:#b09496;--scar:#c1121f;color-scheme:dark}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);overflow:hidden}
+body{font:20px/1.8 "Noto Serif KR",serif;word-break:keep-all;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+.screen{display:none;position:fixed;inset:0;padding:6vmin;overflow:auto;flex-direction:column;align-items:center;background:var(--bg);text-align:center}
+.screen.on{display:flex}
+.screen>:first-child{margin-top:auto}.screen>:last-child{margin-bottom:auto}
+h1{font-size:clamp(3rem,10vw,6rem);margin:0;letter-spacing:.08em}
+.scar{width:min(60vw,420px);height:3px;background:var(--scar);transform:rotate(-4deg);margin:32px 0;flex:none}
+h2,.last{font-size:clamp(1.5rem,4vw,2.3rem);font-weight:400;max-width:18em;line-height:1.7}
+.sub,small{color:var(--sub);font-size:.85em}
+button{font:inherit;color:var(--ink);background:none;border:1px solid var(--scar);padding:16px 28px;margin:8px;cursor:pointer;width:min(100%,640px);flex:none}
+button.done{background:#3d0a10;color:var(--sub)}
+button:active{background:var(--scar)}
+button.plain{border:0;color:var(--sub);text-decoration:underline;width:auto}
+textarea::placeholder{color:var(--sub);opacity:.6}
+textarea{width:min(100%,640px);height:26vh;flex:none;padding:16px;font:inherit;color:var(--ink);background:#1d090c;border:0;border-bottom:2px solid var(--scar)}
+article{width:min(100%,640px);text-align:left;border-left:2px solid var(--scar);padding-left:16px;margin:12px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+button.nav{position:fixed;top:16px;left:16px;width:auto;margin:0;padding:6px 14px;font-size:.8em;background:var(--bg)}
+#write,#archive{padding-top:80px}
+.shard{position:fixed;inset:0;z-index:5;pointer-events:none;transition:transform 2.2s cubic-bezier(.5,0,.9,.5),opacity 2.2s ease-in}
+@media(prefers-reduced-motion:reduce){.shard{transition:opacity 2s;transform:none!important}}
+/* 거친 흉터 질감 */
+body::after{content:"";position:fixed;inset:0;z-index:10;pointer-events:none;opacity:.22;mix-blend-mode:screen;
+  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence baseFrequency='.8' numOctaves='3'/%3E%3CfeColorMatrix values='0 0 0 0 .6  0 0 0 0 .05  0 0 0 0 .08  0 0 0 1.4 -.55'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23n)'/%3E%3C/svg%3E")}
+.screen{background:radial-gradient(ellipse at 50% 45%,#22060a 0,var(--bg) 70%)}
+h1{font-weight:300;letter-spacing:.18em}
+.scar{width:min(86vw,640px);height:90px;background:none;transform:rotate(-5deg);margin:12px 0;overflow:visible;filter:url(#rough)}
+#title .sub{animation:pulse 3s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.35}}
+button:not(.nav):not(.plain){border:0;background:#2a080d;padding:22px 30px;box-shadow:inset 5px 0 0 var(--scar);
+  clip-path:polygon(0 8%,9% 0,23% 9%,41% 2%,58% 11%,77% 0,91% 8%,100% 3%,98% 47%,100% 94%,86% 100%,69% 90%,52% 98%,33% 91%,17% 100%,1% 92%,2% 55%)}
+button.done:not(.nav){background:#12090a;text-decoration:line-through var(--scar) 3px}
+button:not(.nav):not(.plain):active,button:focus-visible{background:var(--scar)}
+textarea{border:0;border-radius:0;background:repeating-linear-gradient(-12deg,#1d090c 0 34px,#3a0b12 34px 35px,#1d090c 35px 61px);
+  box-shadow:inset 0 0 40px #000,0 3px 0 var(--scar)}
+article{border:0;background:#1a070a;padding:18px 22px;clip-path:polygon(0 0,97% 4%,100% 100%,62% 94%,31% 100%,2% 95%)}
+.slash{position:fixed;left:-10vw;top:52%;width:120vw;height:10px;z-index:11;pointer-events:none;background:#ff2432;box-shadow:0 0 30px 8px #c1121f;
+  clip-path:polygon(0 50%,30% 0,52% 40%,75% 10%,100% 50%,70% 90%,48% 60%,24% 100%);animation:cut .6s ease-out forwards}
+@keyframes cut{0%{transform:rotate(-14deg) scaleX(0)}55%{transform:rotate(-14deg) scaleX(1)}100%{transform:rotate(-14deg);opacity:0}}
+@media(prefers-reduced-motion:reduce){#title .sub,.slash{animation:none}.slash{display:none}}
+button.nav{font-size:14px;line-height:1.4;padding:8px 10px 16px;border:0;box-shadow:none;clip-path:none;text-decoration:none;color:var(--ink);
+  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 14' preserveAspectRatio='none'%3E%3Cpath d='M0 8L20 6L42 9L63 4L88 8L120 5L86 10L62 8L40 12L18 9Z' fill='%23c1121f'/%3E%3Cpath d='M14 2L18 13M36 3L34 14M58 0L62 12M82 2L79 13M103 1L107 11' stroke='%23d9b8b8' stroke-width='1.2'/%3E%3C/svg%3E") bottom/100% 14px no-repeat}
+button.nav.right{left:auto;right:16px}
+#choose{padding-top:80px}
+#end{justify-content:center}
+.crack{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;fill:none;stroke:#f4eded;stroke-width:1.2;opacity:.8}
+#title.on{animation:fadein 1.8s ease both}
+@keyframes fadein{from{opacity:0}}
+#dust{position:fixed;inset:0;z-index:9;pointer-events:none}
+/* 제목: 비스듬히 베여 어긋난 글자 */
+h1{font-family:"Song Myung",serif;font-weight:400;line-height:1.05;letter-spacing:0}
+h1 span{display:block;position:relative;color:transparent}
+h1 span:first-child{font-size:.62em;letter-spacing:.5em;text-indent:.5em}
+h1 span:last-child{font-size:1.7em;letter-spacing:.08em;text-indent:.08em}
+h1 span::before,h1 span::after{content:attr(data-t);position:absolute;inset:0;color:var(--ink)}
+h1 span::before{clip-path:polygon(-10% -20%,110% -20%,110% 40%,-10% 62%);transform:translate(-.035em,-.015em)}
+h1 span::after{clip-path:polygon(-10% 64%,110% 42%,110% 130%,-10% 130%);transform:translate(.035em,.015em);color:#d8c4c5}
+/* 천천히 넘어가는 장면 전환 */
+.screen.on{animation:fadein .9s ease backwards}
+#write{transition:opacity .9s ease}
+#end.on{animation:fadein 1.6s ease backwards}
+#end .last{animation:rise 3.2s .6s cubic-bezier(.2,.6,.2,1) backwards}
+@keyframes rise{from{opacity:0;filter:blur(10px);transform:translateY(28px)}}
+/* 질문은 한 줄로 */
+#write h2{white-space:nowrap;max-width:none;font-size:min(3.3vw,28px);flex:none}
+#list button{white-space:nowrap;font-size:min(3.1vw,19px);padding-left:16px;padding-right:16px}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="rough"><feTurbulence baseFrequency=".05" numOctaves="3" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="7"/></filter></svg>
+<section class="screen on" id="title">
+  <h1 aria-label="결정의 흉터"><span data-t="결정의">결정의</span><span data-t="흉터">흉터</span></h1><svg class="scar" viewBox="0 0 600 90" aria-hidden="true">
+    <path d="M0 48L90 42L150 50L215 34L300 46L370 39L440 55L520 41L600 44L520 48L440 66L370 50L300 60L215 45L150 58L90 49Z" fill="#c1121f"/>
+    <path d="M40 30L56 66M95 22L104 70M150 28L138 76M205 14L222 68M262 24L256 74M318 18L334 76M372 20L364 66M430 34L448 82M490 24L478 64M548 28L560 62" stroke="#d9b8b8" stroke-width="3" stroke-linecap="round" fill="none"/>
+  </svg><p class="sub">화면을 터치해 주세요</p>
+</section>
+<section class="screen" id="choose">
+  <h2>어떤 질문 앞에 서시겠어요?</h2>
+  <p class="sub">당신이 베어낸 세계 가운데,<br>지금 다시 마주할 흉터를 골라 주세요.</p>
+  <div id="list" style="display:contents"></div>
+  <button class="nav right" id="see">남겨진 흉터</button>
+</section>
+<section class="screen" id="write">
+  <h2 id="q"></h2>
+  <textarea id="text" maxlength="500" aria-labelledby="q"></textarea>
+  <button class="nav" id="undo">← 질문으로</button>
+  <button id="keep">각인하기</button>
+  <p class="sub">익명으로 남으며 확인 후 공개됩니다.</p>
+  <p class="sub" id="status" role="status"></p>
+</section>
+<section class="screen" id="end">
+  <p class="last">모든 결정은 선택받지 못한<br>세계들의 무덤이다.</p>
+</section>
+<section class="screen" id="archive">
+  <h2>남겨진 흉터</h2>
+  <button class="nav" id="back">← 질문으로</button>
+  <div id="cards" style="display:contents"></div>
+</section>
+<script>
 const API_URL = "";  // ← Apps Script 웹 앱 주소
 const QUESTIONS = [
   "미움받기 두려워 숨겨야 했던 당신의 진짜 모습은?",
